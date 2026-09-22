@@ -1,14 +1,20 @@
 # etsy-mcp-cloudflare-workers
 
-A remote [Model Context Protocol](https://modelcontextprotocol.io/) server for one Etsy shop (DevApparelShop), hosted on Cloudflare Workers. It reads orders, listings, inventory, and shipping profiles, and edits listing SEO, listing images, shop sections, and shop meta through the Etsy Open API v3.
+A remote [Model Context Protocol](https://modelcontextprotocol.io/) server for one Etsy shop (DevApparelShop), hosted on Cloudflare Workers. It covers the whole Etsy Open API v3. It has 14 named tools for daily shop work. Three generic tools reach the other operations, adapted from [N-Graves/etsy-mcp-server](https://github.com/N-Graves/etsy-mcp-server) (MIT).
 
 One Worker serves a bearer-protected, stateless `/mcp` endpoint. A Durable Object owns the OAuth tokens. Etsy rotates the refresh token on every refresh, so the Durable Object, not the secret, holds the live pair.
 
 ## Printify boundary
 
-Printify is the source of truth for the POD catalog, print files, variants, prices, and fulfillment. This server has no tools that ship orders, add tracking, change inventory or prices, or delete listings. A Printify re-publish can overwrite Etsy-side title, description, or tag edits.
+Printify is the source of truth for the POD catalog, print files, variants, prices, and fulfillment. Two guards are in code, and one is an instruction to agents.
+
+- `etsy_call` refuses `deleteListing`. Deleting a listing needs an explicit ask from Brian, done in Etsy's shop manager.
+- Tracking goes only through `create_receipt_shipment`. It skips a tracking code the receipt already has, and its description tells agents that Printify pushes tracking for its own orders.
+- The server instructions tell agents not to create listings or change variants or prices unless Brian asks. A Printify re-publish can overwrite Etsy-side title, description, or tag edits.
 
 ## Tools
+
+Named tools return slimmed JSON. Money comes back as `"25.99 USD"` and times as ISO 8601.
 
 | Tool | Etsy call | Scope |
 |---|---|---|
@@ -19,16 +25,31 @@ Printify is the source of truth for the POD catalog, print files, variants, pric
 | `rename_shop_section` | `updateShopSection` | `shops_w` |
 | `list_receipts` | `getShopReceipts` with paid, shipped, canceled, and date filters | `transactions_r` |
 | `get_receipt` | `getShopReceipt`, including line items and shipments | `transactions_r` |
+| `create_receipt_shipment` | `createReceiptShipment`, skipping duplicate tracking codes | `transactions_w` |
 | `list_listings` | `getListingsByShop` | `listings_r` |
 | `get_listing` | `getListing` with images and, optionally, variant inventory | `listings_r` |
 | `update_listing` | `updateListing` (title, description, tags, section) | `listings_w` |
 | `upload_listing_image` | `uploadListingImage` from an https URL | `listings_w` |
 | `delete_listing_image` | `deleteListingImage` | `listings_w` |
 | `list_shipping_profiles` | `getShopShippingProfiles` | `shops_r` |
+| `etsy_list_operations` | Searches the catalogue of all 105 operations | none |
+| `etsy_call` | Runs any catalogued operation by id and returns Etsy's raw JSON | per operation |
+| `etsy_check_scopes` | Shows the scopes an operation needs and, via `tokenScopes`, what the token holds | none |
 
-The OAuth grant requests `shops_r shops_w listings_r listings_w listings_d transactions_r transactions_w address_r email_r profile_r`. No tool uses `listings_d` or `transactions_w`. Deleting listings needs an explicit ask from Brian, and Printify pushes tracking.
+`etsy_call` fills `shop_id` automatically. It rejects query parameters the spec does not list, and it encodes bodies as form or JSON, whichever the spec says. It refuses `deleteListing`, sends `createReceiptShipment` and `uploadListingImage` to their named tools, and does not support file or video uploads.
 
-Out of scope because the Open API has no endpoints for them: ads, analytics, coupons, and conversations.
+The OAuth grant requests `shops_r shops_w listings_r listings_w listings_d transactions_r transactions_w address_r email_r profile_r`. `listings_d` is granted but no tool can use it.
+
+The Open API has no endpoints for ads, analytics, coupons, or conversations.
+
+### Refreshing the catalogue
+
+`vendor/etsy-openapi.json` is Etsy's published spec. `src/operations.ts` is generated from it.
+
+```sh
+curl -o vendor/etsy-openapi.json https://www.etsy.com/openapi/generated/oas/3.0.0.json
+npm run generate && npm run check
+```
 
 ## Setup
 
@@ -44,12 +65,12 @@ Set the secrets, then deploy:
 
 ```sh
 C=wrangler.local.jsonc
-for name in ETSY_KEYSTRING ETSY_SHARED_SECRET ETSY_REFRESH_TOKEN MCP_BEARER; do npx wrangler secret put $name --config $C; done
+for name in ETSY_KEYSTRING ETSY_SHARED_SECRET ETSY_ACCESS_TOKEN ETSY_REFRESH_TOKEN MCP_BEARER; do npx wrangler secret put $name --config $C; done
 npx wrangler secret put ETSY_SHOP_ID --config $C   # optional: 37761560; otherwise resolved from /users/me
 WRANGLER_CONFIG=$C npm run deploy
 ```
 
-The custom-domain route creates its DNS record on first deploy. `ETSY_ACCESS_TOKEN` is not needed. The Worker mints a fresh one from the refresh token on first use.
+The custom-domain route creates its DNS record on first deploy. `ETSY_ACCESS_TOKEN` is optional. The Worker uses it until Etsy rejects it, then refreshes.
 
 ## Connecting Etsy
 
@@ -86,6 +107,11 @@ cp .dev.vars.example .dev.vars
 npm run check
 npx wrangler dev
 ```
+
+## Credits
+
+- The operation catalogue, generator approach, and `etsy_call` / `etsy_check_scopes` design come from [N-Graves/etsy-mcp-server](https://github.com/N-Graves/etsy-mcp-server) (MIT), which also supplies the vendored spec.
+- Named-tool coverage was cross-checked against [aserper/etsy-mcp](https://github.com/aserper/etsy-mcp) (MIT).
 
 ## License
 

@@ -1,8 +1,8 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { etsy, shopId } from "./client.js";
+import { etsy, session, shopId } from "./client.js";
 import {
-  listingUpdateForm, slimImage, slimListing, slimReceipt, slimSection, slimShippingProfile, slimShop,
+  buildCall, findOperation, listingUpdateForm, SCOPES, searchOperations, slimImage, slimListing, slimReceipt, slimSection, slimShippingProfile, slimShop,
   type RawListing, type RawReceipt, type RawSection, type RawShippingProfile, type RawShop,
 } from "./etsy.js";
 
@@ -29,9 +29,10 @@ const PRINTIFY = "Printify is the source of truth for products, variants, prices
 
 export async function createMcpServer(): Promise<McpServer> {
   const server = new McpServer({ name: "etsy-mcp", version: "0.1.0" }, {
-    instructions: "Etsy Open API v3 for the Dev Apparel shop. Read orders with list_receipts/get_receipt, listings with list_listings/get_listing. "
-      + "Writes are limited to listing SEO fields (title, description, tags, section), listing images, shop sections, and shop meta. "
-      + `${PRINTIFY} Never fulfil, ship, delete listings, or change variants/prices here. Etsy allows about 10 requests/second; page gently.`,
+    instructions: "Etsy Open API v3 for DevApparelShop. Prefer the named tools: list_receipts/get_receipt for orders, list_listings/get_listing "
+      + "for listings, update_listing for SEO. For anything else in the Open API, find the operation with etsy_list_operations and run it with etsy_call; "
+      + `etsy_check_scopes explains a 403. ${PRINTIFY} Do not delete listings, create listings, or change variants or prices unless Brian asks. `
+      + "Etsy allows about 10 requests/second; page gently.",
   });
 
   server.tool("get_shop", "Return the shop's name, URL, currency, listing and sales counts, reviews, and vacation state.", {}, () => run(async () =>
@@ -142,6 +143,53 @@ export async function createMcpServer(): Promise<McpServer> {
     title: z.string().trim().min(1).max(24).describe("Section title, max 24 characters"),
   }, ({ shop_section_id, title }) => run(async () => slimSection(await etsy<RawSection>(
     "PUT", `/shops/${await shopId()}/sections/${shop_section_id}`, { body: new URLSearchParams({ title }) }))));
+
+  server.tool("create_receipt_shipment", "Add tracking to an order; Etsy emails the buyer. Printify pushes tracking for its own orders, so use this only "
+    + "when that sync failed or for an order Printify did not fulfil. Does nothing if the receipt already has this tracking code.", {
+    receipt_id: id("receipt id"),
+    tracking_code: z.string().trim().min(1),
+    carrier_name: z.string().trim().min(1).describe("Carrier, e.g. usps, ups, fedex, dhl"),
+    note_to_buyer: z.string().optional(),
+    send_bcc: z.boolean().optional().describe("Copy the shop owner on the buyer email"),
+  }, ({ receipt_id, ...shipment }) => run(async () => {
+    const path = `/shops/${await shopId()}/receipts/${receipt_id}`;
+    const receipt = slimReceipt(await etsy<RawReceipt>("GET", path));
+    if (receipt.shipments.some((existing) => existing.trackingCode === shipment.tracking_code)) {
+      return { skipped: "The receipt already has this tracking code.", receipt };
+    }
+    return slimReceipt(await etsy<RawReceipt>("POST", `${path}/tracking`, { body: JSON.stringify(shipment) }));
+  }));
+
+  server.tool("etsy_list_operations", "Browse the 105 Etsy Open API v3 operations. Without search, returns every id, route, and scope; "
+    + "with search (matches id, path, tag, or summary, e.g. 'return policy'), adds parameters and body fields.", {
+    search: z.string().optional(),
+  }, ({ search }) => run(async () => searchOperations(search)));
+
+  server.tool("etsy_call", "Run any Etsy operation by id, with raw Etsy responses. shop_id defaults to DevApparelShop. "
+    + "Put path and query parameters in params and the request body in body. A few operations are blocked; etsy_list_operations says which and why.", {
+    operation_id: z.string().min(1),
+    params: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+    body: z.record(z.string(), z.unknown()).optional().describe("Form or JSON body; arrays are comma-joined for form endpoints"),
+  }, ({ operation_id, params, body }) => run(async () => {
+    const op = findOperation(operation_id);
+    const withShop = op.pathParams.includes("shop_id") && params?.shop_id === undefined ? { ...params, shop_id: await shopId() } : params;
+    const call = buildCall(op, withShop, body);
+    return etsy(call.method, call.path, { query: call.query, body: call.body });
+  }));
+
+  server.tool("etsy_check_scopes", "Show the OAuth scopes an operation needs (or that this server requests), and with held=true, "
+    + "the scopes the current token actually carries and which are missing. Use it to explain a 403.", {
+    operation_id: z.string().optional(),
+    held: z.boolean().optional().describe("Ask Etsy which scopes the token holds (default false)"),
+  }, ({ operation_id, held }) => run(async () => {
+    const needed: readonly string[] = operation_id ? findOperation(operation_id).scopes : SCOPES;
+    const report = operation_id ? { operation: operation_id, needs: needed } : { requested: needed };
+    if (!held) return report;
+    const token = await session().accessToken();
+    const result = await etsy<{ scopes?: string[] }>("POST", "/scopes", { body: new URLSearchParams({ token }) });
+    const holds = result.scopes ?? [];
+    return { ...report, holds, missing: needed.filter((scope) => !holds.includes(scope)) };
+  }));
 
   return server;
 }

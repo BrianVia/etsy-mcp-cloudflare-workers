@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
-  authorizeUrl, base64url, listingUpdateForm, money, parseTokenResponse,
+  authorizeUrl, base64url, buildCall, findOperation, formBody, searchOperations, listingUpdateForm, money, parseTokenResponse,
   slimInventory, slimListing, slimReceipt, slimShippingProfile, slimShop,
 } from "../src/etsy.ts";
 
@@ -118,5 +118,39 @@ describe("oauth helpers", () => {
       { access: "1.a", refresh: "1.r", expiresIn: 3600 });
     assert.throws(() => parseTokenResponse(400, { error: "invalid_grant", error_description: "Key not active." }), /^Error: Etsy token request failed: Key not active\.$/);
     assert.throws(() => parseTokenResponse(200, { access_token: "1.a" }), /HTTP 200/);
+  });
+});
+
+describe("etsy_call catalogue", () => {
+  test("fills path params and keeps spec query params", () => {
+    const call = buildCall(findOperation("getShopReceipts"), { shop_id: 37761560, was_paid: true, limit: 5 });
+    assert.deepEqual(call, { method: "GET", path: "/shops/37761560/receipts", query: { was_paid: true, limit: 5 }, body: undefined });
+  });
+
+  test("rejects unknown params, missing path params, and bodies on GETs", () => {
+    assert.throws(() => buildCall(findOperation("getShopReceipts"), { shop_id: 1, wasPaid: true }), /no query parameter wasPaid/);
+    assert.throws(() => buildCall(findOperation("getShopReceipts"), {}), /needs path parameter shop_id/);
+    assert.throws(() => buildCall(findOperation("getShop"), { shop_id: 1 }, { title: "x" }), /takes no body/);
+    assert.throws(() => findOperation("nope"), /Unknown operation nope/);
+  });
+
+  test("blocks listing deletes and routes shipments to the guarded tool", () => {
+    assert.throws(() => buildCall(findOperation("deleteListing"), { listing_id: 1 }), /deleteListing is blocked: .*Brian/);
+    assert.throws(() => buildCall(findOperation("createReceiptShipment"), { shop_id: 1, receipt_id: 2 }, {}), /create_receipt_shipment/);
+  });
+
+  test("encodes each body the way the spec says", () => {
+    const form = buildCall(findOperation("updateShopSection"), { shop_id: 1, shop_section_id: 2 }, { title: "Tees" });
+    assert.equal(form.body.toString(), "title=Tees");
+    const json = buildCall(findOperation("updateListingInventory"), { listing_id: 3 }, { products: [] });
+    assert.equal(json.body, '{"products":[]}');
+    assert.equal(formBody({ tags: ["a", "b"], is_taxable: false, skip: undefined }).toString(), "tags=a%2Cb&is_taxable=false");
+  });
+
+  test("search returns details only when filtering", () => {
+    assert.equal(searchOperations().length, 105);
+    const [hit] = searchOperations("createShopSection");
+    assert.deepEqual([hit.route, hit.body], ["POST /shops/{shop_id}/sections", { encoding: "form", fields: ["title"] }]);
+    assert.equal(searchOperations("deleteListing").find((op) => op.id === "deleteListing").blocked.includes("Brian"), true);
   });
 });

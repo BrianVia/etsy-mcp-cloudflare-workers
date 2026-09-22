@@ -10,7 +10,8 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy --config ${WRANGLER_CONFIG:-wrangler.jsonc}",
-    "check": "tsc --noEmit && node --test test/*.test.mjs"
+    "check": "tsc --noEmit && node --test test/*.test.mjs",
+    "generate": "node scripts/generate-operations.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.0",

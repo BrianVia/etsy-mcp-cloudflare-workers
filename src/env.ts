@@ -3,6 +3,7 @@ import type { EtsySession } from "./session.js";
 export interface Env {
   ETSY_KEYSTRING: string;
   ETSY_SHARED_SECRET: string;
+  ETSY_ACCESS_TOKEN?: string;
   ETSY_REFRESH_TOKEN?: string;
   ETSY_SHOP_ID?: string;
   MCP_BEARER: string;

@@ -5,7 +5,7 @@ type Query = Record<string, string | number | boolean | undefined>;
 
 export const session = () => env().ETSY_SESSION.getByName("owner");
 
-export async function etsy<T>(method: string, path: string, options: { query?: Query; body?: URLSearchParams | FormData } = {}): Promise<T> {
+export async function etsy<T>(method: string, path: string, options: { query?: Query; body?: URLSearchParams | FormData | string } = {}): Promise<T> {
   const url = new URL(`${API_BASE}${path}`);
   for (const [key, value] of Object.entries(options.query ?? {})) {
     if (value !== undefined) url.searchParams.set(key, String(value));
@@ -17,6 +17,7 @@ export async function etsy<T>(method: string, path: string, options: { query?: Q
       "x-api-key": `${env().ETSY_KEYSTRING}:${env().ETSY_SHARED_SECRET}`,
       Authorization: `Bearer ${token}`,
       Accept: "application/json",
+      ...(typeof options.body === "string" ? { "Content-Type": "application/json" } : {}),
     },
     signal: AbortSignal.timeout(30_000),
   });
