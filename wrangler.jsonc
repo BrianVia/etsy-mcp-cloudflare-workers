@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "etsy-mcp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-09-12",
+  "observability": { "enabled": true },
+  "durable_objects": {
+    "bindings": [{ "name": "ETSY_SESSION", "class_name": "EtsySession" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["EtsySession"] }],
+  "routes": [{ "pattern": "etsy.example.com", "custom_domain": true }]
+}
