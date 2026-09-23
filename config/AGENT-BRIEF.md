@@ -1,12 +1,13 @@
 # Etsy agent briefing
 
 The DevApparelShop Etsy shop (shop_id `37761560`) is available over MCP at `https://etsy.brianvia.com/mcp`.
-It reads orders, listings, inventory, and shipping profiles. It edits listing SEO, listing images, shop sections, and shop meta.
+It has named tools for orders, listings, SEO, images, sections, shipping profiles, and tracking. Every other Etsy Open API v3 operation is reachable through `etsy_call`.
 
 ## Printify boundary
 
 - Printify (shop `5205467`) owns the POD catalog, print files, variants, prices, and fulfillment. It is not the Etsy shop id.
-- This MCP never ships orders, adds tracking, changes inventory or prices, or deletes listings.
+- Printify pushes tracking for its orders. Use `create_receipt_shipment` only when that sync failed or for an order Printify did not fulfil.
+- Do not create listings or change variants or prices unless Brian asks. `deleteListing` is blocked outright.
 - A Printify re-publish can overwrite Etsy-side title, description, or tag edits. Check before bulk SEO work.
 - Ads ROAS stays in the CSVs Brian pastes. The Open API has no ads, analytics, coupon, or conversation endpoints.
 
@@ -21,7 +22,7 @@ Static bearer. The bearer is not in this file. Get it from:
 Header: `Authorization: Bearer <MCP_BEARER>`. A missing or wrong bearer returns 401.
 `GET https://etsy.brianvia.com/health` needs no auth and shows whether Etsy is connected.
 
-## Tools (13)
+## Tools (17)
 
 | Tool | Args | Use |
 |---|---|---|
@@ -38,6 +39,10 @@ Header: `Authorization: Bearer <MCP_BEARER>`. A missing or wrong bearer returns 
 | `upload_listing_image` | `listing_id`, `image_url`, `rank?`, `alt_text?`, `overwrite?` | Add a JPEG, PNG, or GIF from an https URL. |
 | `delete_listing_image` | `listing_id`, `listing_image_id` | Remove one image. |
 | `list_shipping_profiles` | none | Origins, processing days, per-destination costs. |
+| `create_receipt_shipment` | `receipt_id`, `tracking_code`, `carrier_name`, `note_to_buyer?`, `send_bcc?` | Add tracking. Etsy emails the buyer. Skips duplicates. |
+| `etsy_list_operations` | `search?` | Find any of the 105 Open API operations. |
+| `etsy_call` | `operation_id`, `params?`, `body?` | Run any operation. `shop_id` is filled automatically. |
+| `etsy_check_scopes` | `operation_id?`, `held?` | Explain a 403: needed scopes compared with the scopes the token holds. |
 
 ## Gotchas
 

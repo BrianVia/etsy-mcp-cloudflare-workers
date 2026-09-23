@@ -1,7 +1,9 @@
+import { OPERATIONS, type Operation } from "./operations.ts";
+
 export const API_BASE = "https://api.etsy.com/v3/application";
 export const TOKEN_URL = "https://api.etsy.com/v3/public/oauth/token";
 export const AUTHORIZE_URL = "https://www.etsy.com/oauth/connect";
-/** Distro's locked grant. listings_d and transactions_w are granted but deliberately unused: no listing deletes, and Printify pushes tracking. */
+/** Distro's locked grant. listings_d is granted but unusable here: etsy_call blocks deleteListing. */
 export const SCOPES = [
   "shops_r", "shops_w", "listings_r", "listings_w", "listings_d",
   "transactions_r", "transactions_w", "address_r", "email_r", "profile_r",
@@ -174,4 +176,62 @@ export function parseTokenResponse(status: number, body: unknown): TokenGrant {
   }
   const detail = typeof b.error_description === "string" ? b.error_description : typeof b.error === "string" ? b.error : `HTTP ${status}`;
   throw new Error(`Etsy token request failed: ${detail.replace(/\.+$/, "")}.`);
+}
+
+/** Operations etsy_call refuses, with where to go instead. Everything else in the catalogue is callable. */
+export const BLOCKED: Record<string, string> = {
+  deleteListing: "Deleting a listing needs an explicit ask from Brian. Delete it in Etsy's shop manager instead.",
+  createReceiptShipment: "Use create_receipt_shipment, which skips tracking codes the receipt already has.",
+  uploadListingImage: "Use upload_listing_image.",
+  uploadListingFile: "File uploads are not supported.",
+  uploadListingVideo: "Video uploads are not supported.",
+};
+
+type Scalar = string | number | boolean;
+
+export function findOperation(id: string): Operation {
+  const op = OPERATIONS.find((candidate) => candidate.id === id);
+  if (!op) throw new Error(`Unknown operation ${id}. Search with etsy_list_operations.`);
+  return op;
+}
+
+export function searchOperations(search?: string) {
+  const needle = search?.toLowerCase();
+  const hits = needle
+    ? OPERATIONS.filter((op) => [op.id, op.path, op.tag, op.summary].some((field) => field.toLowerCase().includes(needle)))
+    : OPERATIONS;
+  return hits.map((op) => ({
+    id: op.id, route: `${op.method} ${op.path}`, scopes: op.scopes,
+    ...(needle ? {
+      summary: op.summary, pathParams: op.pathParams, queryParams: op.queryParams,
+      body: op.body ? { encoding: op.body, fields: op.bodyFields } : null, required: op.required,
+    } : {}),
+    ...(BLOCKED[op.id] ? { blocked: BLOCKED[op.id] } : {}),
+  }));
+}
+
+/** Turns catalogue params into a concrete request: path params filled, the rest checked against the spec's query params. */
+export function buildCall(op: Operation, params: Record<string, Scalar> = {}, body?: Record<string, unknown>) {
+  if (BLOCKED[op.id]) throw new Error(`${op.id} is blocked: ${BLOCKED[op.id]}`);
+  const query = { ...params };
+  const path = op.path.replace(/\{(\w+)\}/g, (_, name: string) => {
+    if (query[name] === undefined) throw new Error(`${op.id} needs path parameter ${name}.`);
+    const value = encodeURIComponent(String(query[name]));
+    delete query[name];
+    return value;
+  });
+  const unknown = Object.keys(query).filter((key) => !op.queryParams.includes(key));
+  if (unknown.length) throw new Error(`${op.id} has no query parameter ${unknown.join(", ")}. It accepts: ${op.queryParams.join(", ") || "none"}.`);
+  if (body !== undefined && !op.body) throw new Error(`${op.id} takes no body.`);
+  return { method: op.method, path, query, body: body === undefined ? undefined : op.body === "json" ? JSON.stringify(body) : formBody(body) };
+}
+
+/** Etsy's form endpoints take arrays as comma-separated strings. */
+export function formBody(body: Record<string, unknown>): URLSearchParams {
+  const form = new URLSearchParams();
+  for (const [key, value] of Object.entries(body)) {
+    if (value === undefined || value === null) continue;
+    form.set(key, Array.isArray(value) ? value.join(",") : typeof value === "object" ? JSON.stringify(value) : String(value));
+  }
+  return form;
 }

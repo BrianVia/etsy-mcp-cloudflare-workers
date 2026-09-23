@@ -22,7 +22,7 @@ export class EtsySession extends DurableObject<Env> {
     const [tokens, shopId] = await Promise.all([this.tokens().catch(() => null), this.getShopId()]);
     return {
       connected: tokens !== null,
-      expiresAt: tokens?.expiresAt ? new Date(tokens.expiresAt).toISOString() : null,
+      expiresAt: tokens && Number.isFinite(tokens.expiresAt) && tokens.expiresAt > 0 ? new Date(tokens.expiresAt).toISOString() : null,
       shopId,
     };
   }
@@ -57,7 +57,8 @@ export class EtsySession extends DurableObject<Env> {
   private async tokens(): Promise<Tokens> {
     const stored = await this.ctx.storage.get<Tokens>("tokens");
     const seed = this.env.ETSY_REFRESH_TOKEN || null;
-    if (seed && stored?.seed !== seed) return { access: "", refresh: seed, expiresAt: 0, seed };
+    // A seeded access token has no known expiry; trust it until Etsy returns 401, then refresh.
+    if (seed && stored?.seed !== seed) return { access: this.env.ETSY_ACCESS_TOKEN ?? "", refresh: seed, expiresAt: Infinity, seed };
     if (!stored) throw new Error("Etsy is not connected. Set the ETSY_REFRESH_TOKEN secret or run POST /oauth/start.");
     return stored;
   }
